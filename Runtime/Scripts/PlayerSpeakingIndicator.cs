@@ -71,6 +71,11 @@ namespace VastMetaverseNetworking
         private float _nextHeadSearch;
 
         private VivoxParticipant _localVivoxParticipant;
+        // Vivox tells us when we start and stop talking. Stay green between those events,
+        // and for a moment after stopping so short pauses don't flicker.
+        private const float SpeechEventHoldSeconds = 0.4f;
+        private bool _selfSpeechEventActive;
+        private float _selfSpeechStoppedTime = -10f;
         private bool _vivoxEventsSubscribed;
 
         private MetaverseVoiceManager _voiceManager;
@@ -116,15 +121,13 @@ namespace VastMetaverseNetworking
             ReadOwnVoiceState(out bool inVoice, out bool speaking, out bool muted);
             if (IsOwner && MetaverseVoiceManager.Instance != null)
             {
-                speaking = MetaverseVoiceManager.Instance.IsSpeaking;
+                speaking = IsOwnerSpeaking();
                 muted = MetaverseVoiceManager.Instance.IsMuted;
                 inVoice = MetaverseVoiceManager.Instance.IsInVoice;
             }
-#if UNITY_WEBGL && !UNITY_EDITOR
-// WebGL uses the Vivox participant speech state.
-speaking = _localVivoxParticipant != null &&
-           _localVivoxParticipant.SpeechDetected;
-#endif
+            // Count our own speech even if the voice manager's Instance isn't set.
+            speaking |= IsOwnerSpeaking();
+            LogMissingVoiceManagerOnce();
             if (_netInVoice.Value != inVoice) _netInVoice.Value = inVoice;
             if (_netSpeaking.Value != speaking) _netSpeaking.Value = speaking;
             if (_netMuted.Value != muted) _netMuted.Value = muted;
@@ -152,10 +155,11 @@ speaking = _localVivoxParticipant != null &&
 
             if (IsOwner && MetaverseVoiceManager.Instance != null)
             {
-                speaking = MetaverseVoiceManager.Instance.IsSpeaking;
+                speaking = IsOwnerSpeaking();
                 muted = MetaverseVoiceManager.Instance.IsMuted;
                 inVoice = MetaverseVoiceManager.Instance.IsInVoice;
             }
+            if (IsOwner) speaking |= IsOwnerSpeaking();
 
             // Determine microphone visibility.
             bool micVisible = speaking || (_showWhenSilent && inVoice);
@@ -504,11 +508,29 @@ speaking = _localVivoxParticipant != null &&
             UnsubscribeFromParticipant();
         }
 
+        private bool _loggedMissingVoiceManager;
+
+        private void LogMissingVoiceManagerOnce()
+        {
+            if (_loggedMissingVoiceManager || MetaverseVoiceManager.Instance != null) return;
+            _loggedMissingVoiceManager = true;
+            Debug.LogWarning("[Voice Indicator] MetaverseVoiceManager.Instance is not set; using Vivox speech events directly.");
+        }
+
+        private bool IsOwnerSpeaking()
+        {
+            bool managerSpeaking = MetaverseVoiceManager.Instance != null && MetaverseVoiceManager.Instance.IsSpeaking;
+            return managerSpeaking || _selfSpeechEventActive
+                || Time.time - _selfSpeechStoppedTime < SpeechEventHoldSeconds;
+        }
+
         private void OnSpeechDetected()
         {
             if (!IsOwner || _localVivoxParticipant == null) return;
 
-            _netSpeaking.Value = _localVivoxParticipant.SpeechDetected;
+            _selfSpeechEventActive = _localVivoxParticipant.SpeechDetected;
+            if (!_selfSpeechEventActive) _selfSpeechStoppedTime = Time.time;
+            _netSpeaking.Value = IsOwnerSpeaking();
 
             Debug.Log("[Voice Indicator] Speaking: " + _netSpeaking.Value);
         }
@@ -527,6 +549,7 @@ speaking = _localVivoxParticipant != null &&
                 _localVivoxParticipant.ParticipantSpeechDetected -= OnSpeechDetected;
                 _localVivoxParticipant.ParticipantMuteStateChanged -= OnMuteStateChanged;
                 _localVivoxParticipant = null;
+                _selfSpeechEventActive = false;
             }
         }
 

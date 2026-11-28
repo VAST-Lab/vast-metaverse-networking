@@ -289,6 +289,11 @@ else
     IsSpeaking = false;
 }
 
+#else
+            // Desktop and editor: Vivox only flags speech in short blips, so stay "speaking"
+            // for a moment after each one, which keeps the green mic steady while you talk.
+            if (!IsMuted && IsSelfSpeechDetected()) _lastSpeechTime = Time.time;
+            IsSpeaking = !IsMuted && Time.time - _lastSpeechTime < SpeechHoldSeconds;
 #endif
 
             if (Keyboard.current != null && Keyboard.current[_muteKey].wasPressedThisFrame && !IsTyping())
@@ -321,6 +326,25 @@ else
             }
 #endif
         }
+
+#if !UNITY_WEBGL || UNITY_EDITOR
+        private const double DesktopEnergyThreshold = 0.05;
+        private const float SpeechHoldSeconds = 0.6f;
+        private float _lastSpeechTime = -10f;
+
+        private static bool IsSelfSpeechDetected()
+        {
+            foreach (var channel in VivoxService.Instance.ActiveChannels.Values)
+            {
+                foreach (VivoxParticipant participant in channel)
+                {
+                    // Fall back to the raw mic level, since speech detection alone can stay false.
+                    if (participant.IsSelf) return participant.SpeechDetected || participant.AudioEnergy > DesktopEnergyThreshold;
+                }
+            }
+            return false;
+        }
+#endif
 
         // So typing an "m" in a text box doesn't toggle the mic.
         private static bool IsTyping()
