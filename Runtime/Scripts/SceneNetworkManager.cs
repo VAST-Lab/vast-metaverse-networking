@@ -71,10 +71,8 @@ namespace VastMetaverseNetworking
 
         private async void Start()
         {
-            if (_joinButton != null)
-            {
-                _joinButton.SetActive(!_startNetworked);
-            }
+            if (_joinButton != null) _joinButton.SetActive(!_startNetworked);
+            if (_lobbyPasswordPanel != null) UIHelper.SetCanvasGroupActive(_lobbyPasswordPanel, false);
             if (_startNetworked)
             {
                 await JoinOrCreateLobbyAsync();
