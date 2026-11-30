@@ -48,6 +48,7 @@ namespace VastMetaverseNetworking
         private string _lobbyId;
         private float _heartbeatTimer;
         private bool _isConnecting;
+        private bool _isDisconnecting;
         private bool _servicesInitialized;
         private Vector3 _pendingSpawnPos;
         private Quaternion _pendingSpawnRot;
@@ -337,6 +338,11 @@ namespace VastMetaverseNetworking
 
         private string GetUniqueProfileName()
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // On WebGL, PlayerPrefs is shared across browser tabs on the same origin.
+            // Use a per-session random profile so multiple tabs don't collide on the same Auth PlayerId.
+            return $"Web_{Guid.NewGuid():N}".Substring(0, 20);
+#else
             const string prefKey = "VastMetaverse_AuthProfile";
             string savedProfile = PlayerPrefs.GetString(prefKey, "");
             if (string.IsNullOrEmpty(savedProfile))
@@ -348,7 +354,8 @@ namespace VastMetaverseNetworking
 #if UNITY_EDITOR
             return $"{savedProfile}_Editor";
 #else
-			return savedProfile;
+            return savedProfile;
+#endif
 #endif
         }
 
@@ -465,6 +472,30 @@ namespace VastMetaverseNetworking
                 await LeaveLobbySilentlyAsync();
                 throw new Exception("NetworkManager.StartClient() failed.");
             }
+
+            // Wait for the client handshake to succeed so stale/ghost lobbies fail fast and fall through to hosting.
+            float connectDeadline = Time.realtimeSinceStartup + 8f;
+            while (NetworkManager.Singleton != null &&
+                   NetworkManager.Singleton.IsClient &&
+                   !NetworkManager.Singleton.IsConnectedClient &&
+                   Time.realtimeSinceStartup < connectDeadline)
+            {
+                await Task.Yield();
+            }
+
+            if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsConnectedClient)
+            {
+                if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+                {
+                    NetworkManager.Singleton.Shutdown();
+                    while (NetworkManager.Singleton != null && NetworkManager.Singleton.ShutdownInProgress)
+                    {
+                        await Task.Yield();
+                    }
+                }
+                await LeaveLobbySilentlyAsync();
+                throw new Exception("Timed out connecting to lobby host.");
+            }
         }
 
         private static string SanitizeSessionKey(string rawKey)
@@ -518,20 +549,61 @@ namespace VastMetaverseNetworking
 
         private void HandleClientDisconnected(ulong clientId)
         {
+            if (_isConnecting || _isDisconnecting) return;
             if (NetworkManager.Singleton != null && clientId == NetworkManager.Singleton.LocalClientId)
             {
-                _ = DisconnectAsync();
-                MetaverseManager.SpawnSingleplayerIfNull();
+                _ = ReturnToSingleplayerAsync();
             }
         }
 
         private void HandleClientOrServerStopped(bool wasHost)
         {
-            if (!_isConnecting)
+            if (_isConnecting || _isDisconnecting) return;
+            _ = ReturnToSingleplayerAsync();
+        }
+
+        private async Task ReturnToSingleplayerAsync()
+        {
+            if (_isDisconnecting) return;
+            _isDisconnecting = true;
+
+            try
             {
-                _ = LeaveVoiceAsync();
-                if (_joinButton != null) _joinButton.SetActive(true);
-                MetaverseManager.SpawnSingleplayerIfNull();
+                bool hasLastPos = false;
+                Vector3 lastPos = Vector3.zero;
+                Quaternion lastRot = Quaternion.identity;
+
+                if (MetaverseManager.LocalPlayer != null)
+                {
+                    lastPos = GetSafeGroundPosition(MetaverseManager.LocalPlayer.transform.position);
+                    lastRot = MetaverseManager.LocalPlayer.transform.rotation;
+                    hasLastPos = true;
+                }
+
+                if (UIManager.Instance != null)
+                {
+                    UIManager.Instance.SetOverridePrompts(null, null);
+                }
+
+                await DisconnectAsync();
+
+                // Wait for NetworkManager shutdown and end-of-frame Destroy() of the networked player
+                // so LocalPlayer is actually null before spawning singleplayer.
+                while (NetworkManager.Singleton != null && NetworkManager.Singleton.ShutdownInProgress)
+                {
+                    await Task.Yield();
+                }
+                await Task.Yield();
+
+                if (MetaverseManager.LocalPlayer == null)
+                {
+                    if (hasLastPos) MetaverseManager.SpawnSingleplayerAt(lastPos, lastRot);
+                    else MetaverseManager.SpawnSingleplayerIfNull();
+                }
+            }
+            finally
+            {
+                _isDisconnecting = false;
             }
         }
 
@@ -582,10 +654,11 @@ namespace VastMetaverseNetworking
             {
                 NetworkManager.Singleton.Shutdown();
             }
+            if (_muteButton != null) _muteButton.SetActive(false);
             await LeaveVoiceAsync();
             await LeaveLobbySilentlyAsync();
-            if (_joinButton != null) _joinButton.SetActive(true);
             _lobbyId = null;
+            if (_joinButton != null) _joinButton.SetActive(true);
         }
 
         private void OnApplicationQuit()

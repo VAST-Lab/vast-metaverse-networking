@@ -38,6 +38,7 @@ namespace VastMetaverseNetworking
             if (_avatarLoader == null) _avatarLoader = GetComponentInChildren<AvatarLoader>();
             if (_rb == null) _rb = GetComponent<Rigidbody>();
 
+            if (_syncedObject != null) _syncedObject.SetNetworkState(true, false);
             _networkTransform.AuthorityMode = NetworkTransform.AuthorityModes.Owner;
         }
 
@@ -95,6 +96,7 @@ namespace VastMetaverseNetworking
                     _rb.isKinematic = true;
                 }
                 if (_playerController.InputReader != null) _playerController.InputReader.SetInputEnabled(false);
+                if (TryGetComponent(out UnityEngine.InputSystem.PlayerInput playerInput)) playerInput.enabled = false;
                 if (MetaverseManager.Instance != null && _playerController.AnimController != null)
                 {
                     _playerController.AnimController.SetAnimationController(MetaverseManager.Instance.PlayerAnimController);
@@ -132,7 +134,7 @@ namespace VastMetaverseNetworking
 
         private void Update()
         {
-            if (!IsSpawned || _playerController.AnimController == null) return;
+            if (!IsSpawned || _playerController == null || _playerController.AnimController == null) return;
 
             if (IsOwner)
             {
