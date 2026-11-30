@@ -160,6 +160,17 @@ namespace VastMetaverseNetworking
             }
         }
 
+        public static string SetLocalPlayerName(string rawName)
+        {
+            string sanitized = SanitizePlayerName(rawName);
+            if (!string.IsNullOrEmpty(sanitized))
+            {
+                PlayerPrefs.SetString(PlayerNamePrefKey, sanitized);
+                PlayerPrefs.Save();
+            }
+            return sanitized;
+        }
+
         private void ShareLocalName()
         {
             _localName = GetLocalPlayerName();
@@ -168,14 +179,20 @@ namespace VastMetaverseNetworking
 
         private static string GetLocalPlayerName()
         {
-            string playerName = PlayerPrefs.GetString(PlayerNamePrefKey, string.Empty).Trim();
+            string playerName = SanitizePlayerName(PlayerPrefs.GetString(PlayerNamePrefKey, string.Empty));
             if (string.IsNullOrEmpty(playerName))
             {
                 playerName = "Guest " + UnityEngine.Random.Range(1000, 10000);
                 PlayerPrefs.SetString(PlayerNamePrefKey, playerName);
                 PlayerPrefs.Save();
             }
+            return playerName;
+        }
 
+        private static string SanitizePlayerName(string rawName)
+        {
+            if (string.IsNullOrWhiteSpace(rawName)) return string.Empty;
+            string playerName = rawName.Trim();
             if (playerName.Length > MaxNameLength) playerName = playerName.Substring(0, MaxNameLength);
             while (Encoding.UTF8.GetByteCount(playerName) > MaxNameBytes) playerName = playerName.Substring(0, playerName.Length - 1);
             return playerName;

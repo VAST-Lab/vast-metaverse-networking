@@ -36,6 +36,7 @@ namespace VastMetaverseNetworking
         [Header("References")]
         [SerializeField] private GameObject _joinButton;
         [SerializeField] private CanvasGroup _lobbyPasswordPanel;
+        [SerializeField] private TMP_InputField _lobbyNameInput;
         [SerializeField] private TMP_InputField _lobbyPasswordInput;
         [SerializeField] private TMP_Text _lobbyPasswordErrorText;
 
@@ -156,20 +157,26 @@ namespace VastMetaverseNetworking
             }
         }
 
-        public async void JoinLobbyNow()
+        public void OpenJoinLobbyPanel()
         {
             if (_isConnecting || IsConnected) return;
             if (_joinButton != null) _joinButton.SetActive(false);
-            if (_requireLobbyPassword && _lobbyPasswordPanel != null)
+            if (_lobbyPasswordErrorText != null) _lobbyPasswordErrorText.text = "";
+            if (_lobbyNameInput != null && string.IsNullOrWhiteSpace(_lobbyNameInput.text))
             {
-                if (_lobbyPasswordErrorText != null) _lobbyPasswordErrorText.text = "";
-                UIHelper.SetCanvasGroupActive(_lobbyPasswordPanel, true);
-                MetaverseManager.DisableLocalInput();
+                string savedName = PlayerPrefs.GetString(PlayerSpeakingIndicator.PlayerNamePrefKey, string.Empty);
+                if (!string.IsNullOrWhiteSpace(savedName) && !savedName.StartsWith("Guest "))
+                {
+                    _lobbyNameInput.text = savedName;
+                }
             }
-            else
+            if (_lobbyPasswordInput != null)
             {
-                await JoinOrCreateLobbyAsync();
+                _lobbyPasswordInput.text = "";
+                _lobbyPasswordInput.gameObject.SetActive(_requireLobbyPassword);
             }
+            UIHelper.SetCanvasGroupActive(_lobbyPasswordPanel, true);
+            MetaverseManager.DisableLocalInput();
         }
 
         public void LobbyPanelCancel()
@@ -181,17 +188,27 @@ namespace VastMetaverseNetworking
 
         public async void LobbyPanelJoin()
         {
-            bool correct = string.Equals(_lobbyPassword, _lobbyPasswordInput.text, StringComparison.InvariantCultureIgnoreCase);
-            if (correct)
+            if (_lobbyNameInput != null && string.IsNullOrWhiteSpace(_lobbyNameInput.text))
             {
-                MetaverseManager.EnableLocalInput();
-                if (_lobbyPasswordPanel != null) UIHelper.SetCanvasGroupActive(_lobbyPasswordPanel, false);
-                await JoinOrCreateLobbyAsync();
+                if (_lobbyPasswordErrorText != null) _lobbyPasswordErrorText.text = "Please enter your name.";
+                return;
             }
-            else
+            if (_requireLobbyPassword)
             {
-                if (_lobbyPasswordErrorText != null) _lobbyPasswordErrorText.text = "Incorrect password. Please try again.";
+                bool correct = string.Equals(_lobbyPassword, _lobbyPasswordInput.text, StringComparison.InvariantCultureIgnoreCase);
+                if (!correct)
+                {
+                    if (_lobbyPasswordErrorText != null) _lobbyPasswordErrorText.text = "Incorrect password. Please try again.";
+                    return;
+                }
             }
+            if (_lobbyNameInput != null)
+            {
+                PlayerSpeakingIndicator.SetLocalPlayerName(_lobbyNameInput.text);
+            }
+            MetaverseManager.EnableLocalInput();
+            if (_lobbyPasswordPanel != null) UIHelper.SetCanvasGroupActive(_lobbyPasswordPanel, false);
+            await JoinOrCreateLobbyAsync();
         }
 
         public async Task JoinOrCreateLobbyAsync()
