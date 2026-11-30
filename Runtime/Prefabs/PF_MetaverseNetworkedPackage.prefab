@@ -1950,7 +1950,7 @@ MonoBehaviour:
       m_Calls:
       - m_Target: {fileID: 2364552231430808424}
         m_TargetAssemblyTypeName: VastMetaverseNetworking.SceneNetworkManager, VastMetaverseNetworking.Runtime
-        m_MethodName: JoinLobbyNow
+        m_MethodName: OpenJoinLobbyPanel
         m_Mode: 1
         m_Arguments:
           m_ObjectArgument: {fileID: 0}
