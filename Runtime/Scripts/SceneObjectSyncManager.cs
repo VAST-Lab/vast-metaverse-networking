@@ -68,6 +68,7 @@ namespace VastMetaverseNetworking
             }
 
             NetworkManager.Singleton.OnClientConnectedCallback += HandleClientConnected;
+            NetworkManager.Singleton.OnClientDisconnectCallback += HandleClientDisconnected;
         }
 
         public override void OnNetworkDespawn()
@@ -75,6 +76,7 @@ namespace VastMetaverseNetworking
             if (NetworkManager.Singleton != null)
             {
                 NetworkManager.Singleton.OnClientConnectedCallback -= HandleClientConnected;
+                NetworkManager.Singleton.OnClientDisconnectCallback -= HandleClientDisconnected;
             }
 
             foreach (NetworkSyncedObject obj in _sceneObjects)
@@ -117,6 +119,19 @@ namespace VastMetaverseNetworking
                     {
                         SyncObjectStateToClientRpc(i, kvp.Key, kvp.Value, RpcTarget.Single(clientId, RpcTargetUse.Temp));
                     }
+                }
+            }
+        }
+
+        private void HandleClientDisconnected(ulong clientId)
+        {
+            if (!IsServer || !IsSpawned) return;
+
+            for (int i = 0; i < _syncedStates.Count; i++)
+            {
+                if (_syncedStates[i].OwnerClientId == clientId)
+                {
+                    RequestOwnershipRpc(i, NetworkManager.ServerClientId);
                 }
             }
         }
