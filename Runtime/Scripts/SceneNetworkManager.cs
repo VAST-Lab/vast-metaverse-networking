@@ -17,6 +17,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using VastMetaverseTools.Managers;
 using VastMetaverseTools.Player;
+using VastMetaverseTools.UI;
 
 namespace VastMetaverseNetworking
 {
@@ -27,7 +28,16 @@ namespace VastMetaverseNetworking
         [SerializeField] private bool _startNetworked = false;
         [SerializeField] private string _sessionName = "GlobalLobby";
         [SerializeField] private int _maxPlayers = 16;
+
+        [Header("Password Protected Lobby")]
+        [SerializeField] private bool _requireLobbyPassword;
+        [SerializeField] private string _lobbyPassword;
+
+        [Header("References")]
         [SerializeField] private GameObject _joinButton;
+        [SerializeField] private CanvasGroup _lobbyPasswordPanel;
+        [SerializeField] private TMP_InputField _lobbyPasswordInput;
+        [SerializeField] private TMP_Text _lobbyPasswordErrorText;
 
         [Header("Prefabs")]
         [SerializeField] private NetworkObject _networkedPlayerPrefab;
@@ -150,17 +160,45 @@ namespace VastMetaverseNetworking
         {
             if (_isConnecting || IsConnected) return;
             if (_joinButton != null) _joinButton.SetActive(false);
-            await JoinOrCreateLobbyAsync();
+            if (_requireLobbyPassword && _lobbyPasswordPanel != null)
+            {
+                if (_lobbyPasswordErrorText != null) _lobbyPasswordErrorText.text = "";
+                UIHelper.SetCanvasGroupActive(_lobbyPasswordPanel, true);
+                MetaverseManager.DisableLocalInput();
+            }
+            else
+            {
+                await JoinOrCreateLobbyAsync();
+            }
+        }
+
+        public void LobbyPanelCancel()
+        {
+            MetaverseManager.EnableLocalInput();
+            if (_lobbyPasswordPanel != null) UIHelper.SetCanvasGroupActive(_lobbyPasswordPanel, false);
+            if (_joinButton != null) _joinButton.SetActive(true);
+        }
+
+        public async void LobbyPanelJoin()
+        {
+            bool correct = string.Equals(_lobbyPassword, _lobbyPasswordInput.text, StringComparison.InvariantCultureIgnoreCase);
+            if (correct)
+            {
+                MetaverseManager.EnableLocalInput();
+                if (_lobbyPasswordPanel != null) UIHelper.SetCanvasGroupActive(_lobbyPasswordPanel, false);
+                await JoinOrCreateLobbyAsync();
+            }
+            else
+            {
+                if (_lobbyPasswordErrorText != null) _lobbyPasswordErrorText.text = "Incorrect password. Please try again.";
+            }
         }
 
         public async Task JoinOrCreateLobbyAsync()
         {
             if (_isConnecting || IsConnected) return;
             _isConnecting = true;
-            if (_joinButton != null)
-            {
-                _joinButton.SetActive(false);
-            }
+            if (_joinButton != null) _joinButton.SetActive(false);
 
             try
             {
