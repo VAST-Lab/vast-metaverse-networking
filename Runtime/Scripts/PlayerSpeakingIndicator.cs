@@ -197,9 +197,9 @@ namespace VastMetaverseNetworking
                 _micRenderer.color = _silentMicColor;
             }
 
-            Debug.Log("[BUBBLE TEST] Speaking: " + speaking +
+            /*Debug.Log("[BUBBLE TEST] Speaking: " + speaking +
                       " | Muted: " + muted +
-                      " | Visible: " + _micBubble.gameObject.activeSelf);
+                      " | Visible: " + _micBubble.gameObject.activeSelf);*/
         }
 
         private void ShareLocalName()
