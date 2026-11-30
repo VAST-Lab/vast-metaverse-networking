@@ -41,6 +41,7 @@ namespace VastMetaverseNetworking
         private readonly Dictionary<NetworkSyncedObject, int> _objectToIndex = new Dictionary<NetworkSyncedObject, int>();
         private readonly List<SceneSyncEntryState> _syncedStates = new List<SceneSyncEntryState>();
         private readonly HashSet<ulong> _serverVoicePeers = new HashSet<ulong>();
+        private readonly Dictionary<int, ulong> _serverLockedObjects = new Dictionary<int, ulong>();
         private float _nextSyncTime;
 
         public event Action<ulong> OnVoicePeerJoined;
@@ -56,6 +57,7 @@ namespace VastMetaverseNetworking
         {
             CollectSceneObjects();
             _syncedStates.Clear();
+            _serverLockedObjects.Clear();
 
             ulong defaultOwnerId = NetworkManager.Singleton.LocalClientId;
             for (int i = 0; i < _sceneObjects.Count; i++)
@@ -70,6 +72,12 @@ namespace VastMetaverseNetworking
                     Rotation = obj.transform.rotation
                 });
                 obj.SetNetworkState(true, isAuthority);
+
+                if (obj.IsLockedByLocal)
+                {
+                    if (IsServer) _serverLockedObjects[i] = defaultOwnerId;
+                    else ClaimLockServerRpc(i);
+                }
             }
 
             NetworkManager.Singleton.OnClientConnectedCallback += HandleClientConnected;
@@ -85,6 +93,7 @@ namespace VastMetaverseNetworking
             }
 
             _serverVoicePeers.Clear();
+            _serverLockedObjects.Clear();
 
             foreach (NetworkSyncedObject obj in _sceneObjects)
             {
@@ -93,6 +102,12 @@ namespace VastMetaverseNetworking
                     obj.OnOwnershipRequested -= HandleOwnershipRequested;
                     obj.OnStateSyncRequested -= HandleStateSyncRequested;
                     obj.OnEventBroadcastRequested -= HandleEventBroadcastRequested;
+                    obj.OnLockRequested -= HandleLockRequested;
+                    obj.OnUnlockRequested -= HandleUnlockRequested;
+                    if (obj.IsLocked && !obj.IsLockedByLocal)
+                    {
+                        obj.ApplyLockState(false, false);
+                    }
                     obj.SetNetworkState(false, true);
                 }
             }
@@ -127,6 +142,11 @@ namespace VastMetaverseNetworking
                         SyncObjectStateToClientRpc(i, kvp.Key, kvp.Value, RpcTarget.Single(clientId, RpcTargetUse.Temp));
                     }
                 }
+
+                foreach (KeyValuePair<int, ulong> kvp in _serverLockedObjects)
+                {
+                    SetLockStateToClientRpc(kvp.Key, true, kvp.Value, RpcTarget.Single(clientId, RpcTargetUse.Temp));
+                }
             }
         }
 
@@ -139,6 +159,25 @@ namespace VastMetaverseNetworking
                 if (_syncedStates[i].OwnerClientId == clientId)
                 {
                     RequestOwnershipRpc(i, NetworkManager.ServerClientId);
+                }
+            }
+
+            List<int> locksToRelease = null;
+            foreach (KeyValuePair<int, ulong> kvp in _serverLockedObjects)
+            {
+                if (kvp.Value == clientId)
+                {
+                    if (locksToRelease == null) locksToRelease = new List<int>();
+                    locksToRelease.Add(kvp.Key);
+                }
+            }
+            if (locksToRelease != null)
+            {
+                for (int i = 0; i < locksToRelease.Count; i++)
+                {
+                    int index = locksToRelease[i];
+                    _serverLockedObjects.Remove(index);
+                    SetLockStateClientRpc(index, false, ulong.MaxValue);
                 }
             }
 
@@ -245,6 +284,10 @@ namespace VastMetaverseNetworking
                 _sceneObjects[i].OnStateSyncRequested += HandleStateSyncRequested;
                 _sceneObjects[i].OnEventBroadcastRequested -= HandleEventBroadcastRequested;
                 _sceneObjects[i].OnEventBroadcastRequested += HandleEventBroadcastRequested;
+                _sceneObjects[i].OnLockRequested -= HandleLockRequested;
+                _sceneObjects[i].OnLockRequested += HandleLockRequested;
+                _sceneObjects[i].OnUnlockRequested -= HandleUnlockRequested;
+                _sceneObjects[i].OnUnlockRequested += HandleUnlockRequested;
             }
         }
 
@@ -276,6 +319,71 @@ namespace VastMetaverseNetworking
         {
             if (!IsSpawned || !_objectToIndex.TryGetValue(obj, out int index)) return;
             BroadcastObjectEventRpc(index, eventName, payload);
+        }
+
+        private void HandleLockRequested(NetworkSyncedObject obj)
+        {
+            if (!IsSpawned || !_objectToIndex.TryGetValue(obj, out int index)) return;
+            ClaimLockServerRpc(index);
+        }
+
+        private void HandleUnlockRequested(NetworkSyncedObject obj)
+        {
+            if (!IsSpawned || !_objectToIndex.TryGetValue(obj, out int index)) return;
+            ReleaseLockServerRpc(index);
+        }
+
+        [Rpc(SendTo.Server)]
+        private void ClaimLockServerRpc(int index, RpcParams rpcParams = default)
+        {
+            if (index < 0 || index >= _sceneObjects.Count) return;
+            ulong senderId = rpcParams.Receive.SenderClientId;
+
+            if (_serverLockedObjects.TryGetValue(index, out ulong currentLocker) && currentLocker != senderId)
+            {
+                // Already locked by another player; inform the requester so they release any optimistic local state.
+                SetLockStateToClientRpc(index, true, currentLocker, RpcTarget.Single(senderId, RpcTargetUse.Temp));
+                return;
+            }
+
+            _serverLockedObjects[index] = senderId;
+            SetLockStateClientRpc(index, true, senderId);
+        }
+
+        [Rpc(SendTo.Server)]
+        private void ReleaseLockServerRpc(int index, RpcParams rpcParams = default)
+        {
+            if (index < 0 || index >= _sceneObjects.Count) return;
+            ulong senderId = rpcParams.Receive.SenderClientId;
+
+            if (_serverLockedObjects.TryGetValue(index, out ulong currentLocker) &&
+                (currentLocker == senderId || senderId == NetworkManager.ServerClientId))
+            {
+                _serverLockedObjects.Remove(index);
+                SetLockStateClientRpc(index, false, ulong.MaxValue);
+            }
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void SetLockStateClientRpc(int index, bool isLocked, ulong lockerClientId)
+        {
+            ApplyLockStateLocally(index, isLocked, lockerClientId);
+        }
+
+        [Rpc(SendTo.SpecifiedInParams)]
+        private void SetLockStateToClientRpc(int index, bool isLocked, ulong lockerClientId, RpcParams rpcParams = default)
+        {
+            ApplyLockStateLocally(index, isLocked, lockerClientId);
+        }
+
+        private void ApplyLockStateLocally(int index, bool isLocked, ulong lockerClientId)
+        {
+            if (index < 0 || index >= _sceneObjects.Count || NetworkManager.Singleton == null) return;
+            NetworkSyncedObject obj = _sceneObjects[index];
+            if (obj == null) return;
+
+            bool isLocal = isLocked && lockerClientId == NetworkManager.Singleton.LocalClientId;
+            obj.ApplyLockState(isLocked, isLocal);
         }
 
         [Rpc(SendTo.Everyone)]
