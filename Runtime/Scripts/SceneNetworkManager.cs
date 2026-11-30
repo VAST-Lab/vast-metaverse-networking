@@ -217,7 +217,7 @@ namespace VastMetaverseNetworking
                 _voiceManager = Instantiate(_voiceManager);
             }
             if (_voiceManager == null) _voiceManager = FindAnyObjectByType<MetaverseVoiceManager>();
-            if (_voiceManager == null) _voiceManager = gameObject.AddComponent<MetaverseVoiceManager>();
+            if (_voiceManager == null) _voiceManager = gameObject.AddComponent<VivoxVoiceManager>();
             return _voiceManager;
         }
 

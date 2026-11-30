@@ -40,7 +40,12 @@ namespace VastMetaverseNetworking
         private readonly List<NetworkSyncedObject> _sceneObjects = new List<NetworkSyncedObject>();
         private readonly Dictionary<NetworkSyncedObject, int> _objectToIndex = new Dictionary<NetworkSyncedObject, int>();
         private readonly List<SceneSyncEntryState> _syncedStates = new List<SceneSyncEntryState>();
+        private readonly HashSet<ulong> _serverVoicePeers = new HashSet<ulong>();
         private float _nextSyncTime;
+
+        public event Action<ulong> OnVoicePeerJoined;
+        public event Action<ulong> OnVoicePeerLeft;
+        public event Action<ulong, string, string> OnVoiceSignalReceived;
 
         private void Awake()
         {
@@ -78,6 +83,8 @@ namespace VastMetaverseNetworking
                 NetworkManager.Singleton.OnClientConnectedCallback -= HandleClientConnected;
                 NetworkManager.Singleton.OnClientDisconnectCallback -= HandleClientDisconnected;
             }
+
+            _serverVoicePeers.Clear();
 
             foreach (NetworkSyncedObject obj in _sceneObjects)
             {
@@ -134,6 +141,87 @@ namespace VastMetaverseNetworking
                     RequestOwnershipRpc(i, NetworkManager.ServerClientId);
                 }
             }
+
+            if (_serverVoicePeers.Remove(clientId))
+            {
+                VoicePeerLeftClientRpc(clientId);
+            }
+        }
+
+        public void AnnounceVoiceReady()
+        {
+            if (!IsSpawned) return;
+            VoicePeerReadyServerRpc();
+        }
+
+        public void AnnounceVoiceLeft()
+        {
+            if (!IsSpawned) return;
+            VoicePeerLeftServerRpc();
+        }
+
+        public void SendVoiceSignal(ulong targetClientId, string signalType, string payload)
+        {
+            if (!IsSpawned) return;
+            RelayVoiceSignalServerRpc(targetClientId, signalType ?? string.Empty, payload ?? string.Empty);
+        }
+
+        [Rpc(SendTo.Server)]
+        private void VoicePeerReadyServerRpc(RpcParams rpcParams = default)
+        {
+            ulong senderId = rpcParams.Receive.SenderClientId;
+
+            foreach (ulong existingPeerId in _serverVoicePeers)
+            {
+                if (existingPeerId != senderId)
+                {
+                    VoicePeerJoinedClientRpc(existingPeerId, RpcTarget.Single(senderId, RpcTargetUse.Temp));
+                }
+            }
+
+            _serverVoicePeers.Add(senderId);
+            VoicePeerJoinedAllClientRpc(senderId);
+        }
+
+        [Rpc(SendTo.Server)]
+        private void VoicePeerLeftServerRpc(RpcParams rpcParams = default)
+        {
+            ulong senderId = rpcParams.Receive.SenderClientId;
+            if (_serverVoicePeers.Remove(senderId))
+            {
+                VoicePeerLeftClientRpc(senderId);
+            }
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void VoicePeerJoinedAllClientRpc(ulong clientId)
+        {
+            OnVoicePeerJoined?.Invoke(clientId);
+        }
+
+        [Rpc(SendTo.SpecifiedInParams)]
+        private void VoicePeerJoinedClientRpc(ulong clientId, RpcParams rpcParams = default)
+        {
+            OnVoicePeerJoined?.Invoke(clientId);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void VoicePeerLeftClientRpc(ulong clientId)
+        {
+            OnVoicePeerLeft?.Invoke(clientId);
+        }
+
+        [Rpc(SendTo.Server)]
+        private void RelayVoiceSignalServerRpc(ulong targetClientId, string signalType, string payload, RpcParams rpcParams = default)
+        {
+            ulong senderId = rpcParams.Receive.SenderClientId;
+            DeliverVoiceSignalClientRpc(senderId, signalType, payload, RpcTarget.Single(targetClientId, RpcTargetUse.Temp));
+        }
+
+        [Rpc(SendTo.SpecifiedInParams)]
+        private void DeliverVoiceSignalClientRpc(ulong fromClientId, string signalType, string payload, RpcParams rpcParams = default)
+        {
+            OnVoiceSignalReceived?.Invoke(fromClientId, signalType, payload);
         }
 
         private void CollectSceneObjects()

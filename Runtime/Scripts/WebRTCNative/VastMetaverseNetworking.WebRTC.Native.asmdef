@@ -1,0 +1,27 @@
+{
+    "name": "VastMetaverseNetworking.WebRTC.Native",
+    "rootNamespace": "VastMetaverseNetworking",
+    "references": [
+        "VastMetaverseNetworking.Runtime",
+        "Unity.WebRTC"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [
+        "WebGL"
+    ],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "HAS_UNITY_WEBRTC"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.webrtc",
+            "expression": "",
+            "define": "HAS_UNITY_WEBRTC"
+        }
+    ],
+    "noEngineReferences": false
+}

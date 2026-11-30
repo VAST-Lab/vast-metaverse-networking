@@ -4,13 +4,12 @@ using TMPro;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
-using Unity.Services.Vivox;
 
 namespace VastMetaverseNetworking
 {
     // Floating tag over a player's head: their name in a white pill, with a mic bubble beside it
     // while they're in voice chat (gray when quiet, green while talking, red and crossed out when muted).
-    // Each owner shares its own name and Vivox speech state, so every client sees the same tag.
+    // Each owner shares its own name and voice state from MetaverseVoiceManager, independent of the voice backend.
     [RequireComponent(typeof(NetworkObject))]
     public class PlayerSpeakingIndicator : NetworkBehaviour
     {
@@ -70,21 +69,10 @@ namespace VastMetaverseNetworking
         private float _nextPoll;
         private float _nextHeadSearch;
 
-        private VivoxParticipant _localVivoxParticipant;
-        // Vivox tells us when we start and stop talking. Stay green between those events,
-        // and for a moment after stopping so short pauses don't flicker.
-        private const float SpeechEventHoldSeconds = 0.4f;
-        private bool _selfSpeechEventActive;
-        private float _selfSpeechStoppedTime = -10f;
-        private bool _vivoxEventsSubscribed;
-
-        private MetaverseVoiceManager _voiceManager;
-
         public override void OnNetworkSpawn()
         {
             CreateTag();
 
-            // Keep the rest of your existing code.
             _netName.OnValueChanged += OnNameChanged;
             if (IsOwner) ShareLocalName();
             ShowName(_netName.Value.ToString());
@@ -94,15 +82,6 @@ namespace VastMetaverseNetworking
         {
             _netName.OnValueChanged -= OnNameChanged;
 
-            if (_vivoxEventsSubscribed && VivoxService.Instance != null)
-            {
-                VivoxService.Instance.ParticipantAddedToChannel -= OnParticipantAdded;
-                VivoxService.Instance.ParticipantRemovedFromChannel -= OnParticipantRemoved;
-                _vivoxEventsSubscribed = false;
-            }
-
-            UnsubscribeFromParticipant();
-
             if (_tag != null)
                 Destroy(_tag.gameObject);
         }
@@ -111,23 +90,20 @@ namespace VastMetaverseNetworking
         {
             if (!IsSpawned || !IsOwner) return;
 
-            SubscribeToVivox();
-
-            // Keep the rest of your existing Update code below.
-
             if (Time.time < _nextPoll) return;
             _nextPoll = Time.time + _pollInterval;
 
-            ReadOwnVoiceState(out bool inVoice, out bool speaking, out bool muted);
-            if (IsOwner && MetaverseVoiceManager.Instance != null)
+            bool inVoice = false;
+            bool speaking = false;
+            bool muted = false;
+
+            if (MetaverseVoiceManager.Instance != null)
             {
-                speaking = IsOwnerSpeaking();
-                muted = MetaverseVoiceManager.Instance.IsMuted;
                 inVoice = MetaverseVoiceManager.Instance.IsInVoice;
+                speaking = MetaverseVoiceManager.Instance.IsSpeaking;
+                muted = MetaverseVoiceManager.Instance.IsMuted;
             }
-            // Count our own speech even if the voice manager's Instance isn't set.
-            speaking |= IsOwnerSpeaking();
-            LogMissingVoiceManagerOnce();
+
             if (_netInVoice.Value != inVoice) _netInVoice.Value = inVoice;
             if (_netSpeaking.Value != speaking) _netSpeaking.Value = speaking;
             if (_netMuted.Value != muted) _netMuted.Value = muted;
@@ -148,41 +124,27 @@ namespace VastMetaverseNetworking
 
             _tag.localScale = Vector3.one * _tagScale;
 
-            // Read actual networked voice states.
             bool speaking = _netSpeaking.Value;
             bool muted = _netMuted.Value;
             bool inVoice = _netInVoice.Value;
 
             if (IsOwner && MetaverseVoiceManager.Instance != null)
             {
-                speaking = IsOwnerSpeaking();
+                speaking = MetaverseVoiceManager.Instance.IsSpeaking;
                 muted = MetaverseVoiceManager.Instance.IsMuted;
                 inVoice = MetaverseVoiceManager.Instance.IsInVoice;
             }
-            if (IsOwner) speaking |= IsOwnerSpeaking();
 
-            // Determine microphone visibility.
             bool micVisible = speaking || (_showWhenSilent && inVoice);
-
             _micBubble.gameObject.SetActive(micVisible);
-
             if (!micVisible) return;
 
-            // Muted players cannot be speaking.
-            if (muted)
-                speaking = false;
+            if (muted) speaking = false;
 
-            // Animate microphone while speaking.
-            float pulse = speaking
-                ? 1f + 0.1f * Mathf.Sin(Time.time * 12f)
-                : 1f;
-
+            float pulse = speaking ? 1f + 0.1f * Mathf.Sin(Time.time * 12f) : 1f;
             _micBubble.localScale = Vector3.one * (_iconSize * pulse);
 
-            // Update microphone icon and color.
-            _micRenderer.sprite = muted
-                ? GetDefaultMutedMic()
-                : _micIcon;
+            _micRenderer.sprite = muted ? GetDefaultMutedMic() : _micIcon;
 
             if (muted)
             {
@@ -196,10 +158,6 @@ namespace VastMetaverseNetworking
             {
                 _micRenderer.color = _silentMicColor;
             }
-
-            /*Debug.Log("[BUBBLE TEST] Speaking: " + speaking +
-                      " | Muted: " + muted +
-                      " | Visible: " + _micBubble.gameObject.activeSelf);*/
         }
 
         private void ShareLocalName()
@@ -246,48 +204,6 @@ namespace VastMetaverseNetworking
             float tagWidth = _nameText.GetPreferredValues(playerName).x + _nameTagPadding;
             _nameBackground.size = new Vector2(tagWidth, _nameTagHeight);
             _micBubble.localPosition = new Vector3(-(tagWidth * 0.5f + _micGap + _iconSize * 0.5f), 0f, 0f);
-        }
-
-        private static void ReadOwnVoiceState(out bool inVoice, out bool speaking, out bool muted)
-        {
-            inVoice = false;
-            speaking = false;
-            muted = false;
-
-            if (MetaverseVoiceManager.Instance != null)
-            {
-                inVoice = MetaverseVoiceManager.Instance.IsInVoice;
-                muted = MetaverseVoiceManager.Instance.IsMuted;
-            }
-
-            try
-            {
-                if (VivoxService.Instance != null && VivoxService.Instance.IsLoggedIn)
-                {
-                    muted = VivoxService.Instance.IsInputDeviceMuted;
-
-#if !UNITY_WEBGL || UNITY_EDITOR
-                    if (VivoxService.Instance.ActiveChannels != null && VivoxService.Instance.ActiveChannels.Count > 0)
-                    {
-                        inVoice = true;
-                        foreach (var channel in VivoxService.Instance.ActiveChannels.Values)
-                        {
-                            foreach (var participant in channel)
-                            {
-                                if (participant.IsSelf)
-                                {
-                                    speaking = participant.SpeechDetected;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-#endif
-                }
-            }
-            catch
-            {
-            }
         }
 
         private void CreateTag()
@@ -449,109 +365,5 @@ namespace VastMetaverseNetworking
             Vector2 outside = new Vector2(Mathf.Max(d.x, 0f), Mathf.Max(d.y, 0f));
             return outside.magnitude + Mathf.Min(Mathf.Max(d.x, d.y), 0f);
         }
-
-        private void SubscribeToVivox()
-        {
-            if (_vivoxEventsSubscribed)
-                return;
-
-            if (VivoxService.Instance == null)
-            {
-                Debug.LogWarning("[Voice Indicator] Vivox instance is NULL");
-                return;
-            }
-
-            if (!VivoxService.Instance.IsLoggedIn)
-            {
-                return;
-            }
-
-            VivoxService.Instance.ParticipantAddedToChannel += OnParticipantAdded;
-            VivoxService.Instance.ParticipantRemovedFromChannel += OnParticipantRemoved;
-
-            _vivoxEventsSubscribed = true;
-
-            Debug.Log("[Voice Indicator] Successfully subscribed to participant events!");
-
-            // Important: check whether the participant already exists.
-            foreach (var channel in VivoxService.Instance.ActiveChannels.Values)
-            {
-                foreach (var participant in channel)
-                {
-                    Debug.Log(
-                        "[Voice Indicator] Existing participant: " +
-                        participant.DisplayName +
-                        " | IsSelf: " + participant.IsSelf
-                    );
-
-                    OnParticipantAdded(participant);
-                }
-            }
-        }
-
-        private void OnParticipantAdded(VivoxParticipant participant)
-        {
-            if (!IsOwner || !participant.IsSelf) return;
-
-            _localVivoxParticipant = participant;
-
-            participant.ParticipantSpeechDetected += OnSpeechDetected;
-            participant.ParticipantMuteStateChanged += OnMuteStateChanged;
-
-            Debug.Log("[Voice Indicator] Local participant detected!");
-        }
-
-        private void OnParticipantRemoved(VivoxParticipant participant)
-        {
-            if (_localVivoxParticipant != participant) return;
-
-            UnsubscribeFromParticipant();
-        }
-
-        private bool _loggedMissingVoiceManager;
-
-        private void LogMissingVoiceManagerOnce()
-        {
-            if (_loggedMissingVoiceManager || MetaverseVoiceManager.Instance != null) return;
-            _loggedMissingVoiceManager = true;
-            Debug.LogWarning("[Voice Indicator] MetaverseVoiceManager.Instance is not set; using Vivox speech events directly.");
-        }
-
-        private bool IsOwnerSpeaking()
-        {
-            bool managerSpeaking = MetaverseVoiceManager.Instance != null && MetaverseVoiceManager.Instance.IsSpeaking;
-            return managerSpeaking || _selfSpeechEventActive
-                || Time.time - _selfSpeechStoppedTime < SpeechEventHoldSeconds;
-        }
-
-        private void OnSpeechDetected()
-        {
-            if (!IsOwner || _localVivoxParticipant == null) return;
-
-            _selfSpeechEventActive = _localVivoxParticipant.SpeechDetected;
-            if (!_selfSpeechEventActive) _selfSpeechStoppedTime = Time.time;
-            _netSpeaking.Value = IsOwnerSpeaking();
-
-            Debug.Log("[Voice Indicator] Speaking: " + _netSpeaking.Value);
-        }
-
-        private void OnMuteStateChanged()
-        {
-            if (!IsOwner || _localVivoxParticipant == null) return;
-
-            _netMuted.Value = _localVivoxParticipant.IsMuted;
-        }
-
-        private void UnsubscribeFromParticipant()
-        {
-            if (_localVivoxParticipant != null)
-            {
-                _localVivoxParticipant.ParticipantSpeechDetected -= OnSpeechDetected;
-                _localVivoxParticipant.ParticipantMuteStateChanged -= OnMuteStateChanged;
-                _localVivoxParticipant = null;
-                _selfSpeechEventActive = false;
-            }
-        }
-
     }
 }

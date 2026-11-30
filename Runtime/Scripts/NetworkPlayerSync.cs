@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Unity.Netcode;
 using Unity.Netcode.Components;
 using UnityEngine;
@@ -13,6 +14,9 @@ namespace VastMetaverseNetworking
     [RequireComponent(typeof(PlayerController))]
     public class NetworkPlayerSync : NetworkBehaviour
     {
+        private static readonly Dictionary<ulong, Transform> _activePlayers = new Dictionary<ulong, Transform>();
+        public static IReadOnlyDictionary<ulong, Transform> ActivePlayers => _activePlayers;
+
         [SerializeField] private PlayerController _playerController;
         [SerializeField] private NetworkTransform _networkTransform;
         [SerializeField] private NetworkSyncedObject _syncedObject;
@@ -50,6 +54,7 @@ namespace VastMetaverseNetworking
 
         public override void OnNetworkSpawn()
         {
+            _activePlayers[OwnerClientId] = transform;
             _networkTransform.AuthorityMode = NetworkTransform.AuthorityModes.Owner;
             _syncedObject.SetNetworkState(true, IsOwner);
             _netSeated.OnValueChanged += OnSeatedChanged;
@@ -107,6 +112,10 @@ namespace VastMetaverseNetworking
 
         public override void OnNetworkDespawn()
         {
+            if (_activePlayers.TryGetValue(OwnerClientId, out Transform registered) && registered == transform)
+            {
+                _activePlayers.Remove(OwnerClientId);
+            }
             _netSeated.OnValueChanged -= OnSeatedChanged;
             _netAvatarIndex.OnValueChanged -= OnAvatarIndexChanged;
 
