@@ -82,6 +82,8 @@ namespace VastMetaverseNetworking
                 if (obj != null)
                 {
                     obj.OnOwnershipRequested -= HandleOwnershipRequested;
+                    obj.OnStateSyncRequested -= HandleStateSyncRequested;
+                    obj.OnEventBroadcastRequested -= HandleEventBroadcastRequested;
                     obj.SetNetworkState(false, true);
                 }
             }
@@ -103,6 +105,20 @@ namespace VastMetaverseNetworking
                     SyncEntryStateRpc(state.Index, state.OwnerClientId, state.Position, state.Rotation);
                 }
             }
+
+            if (IsServer)
+            {
+                for (int i = 0; i < _sceneObjects.Count; i++)
+                {
+                    NetworkSyncedObject obj = _sceneObjects[i];
+                    if (obj == null || obj.SyncedState.Count == 0) continue;
+
+                    foreach (KeyValuePair<string, string> kvp in obj.SyncedState)
+                    {
+                        SyncObjectStateToClientRpc(i, kvp.Key, kvp.Value, RpcTarget.Single(clientId, RpcTargetUse.Temp));
+                    }
+                }
+            }
         }
 
         private void CollectSceneObjects()
@@ -122,6 +138,10 @@ namespace VastMetaverseNetworking
                 _objectToIndex[_sceneObjects[i]] = i;
                 _sceneObjects[i].OnOwnershipRequested -= HandleOwnershipRequested;
                 _sceneObjects[i].OnOwnershipRequested += HandleOwnershipRequested;
+                _sceneObjects[i].OnStateSyncRequested -= HandleStateSyncRequested;
+                _sceneObjects[i].OnStateSyncRequested += HandleStateSyncRequested;
+                _sceneObjects[i].OnEventBroadcastRequested -= HandleEventBroadcastRequested;
+                _sceneObjects[i].OnEventBroadcastRequested += HandleEventBroadcastRequested;
             }
         }
 
@@ -141,6 +161,42 @@ namespace VastMetaverseNetworking
         {
             if (!IsSpawned || !_objectToIndex.TryGetValue(obj, out int index)) return;
             RequestOwnershipRpc(index, NetworkManager.Singleton.LocalClientId);
+        }
+
+        private void HandleStateSyncRequested(NetworkSyncedObject obj, string key, string value)
+        {
+            if (!IsSpawned || !_objectToIndex.TryGetValue(obj, out int index)) return;
+            SyncObjectStateRpc(index, key, value);
+        }
+
+        private void HandleEventBroadcastRequested(NetworkSyncedObject obj, string eventName, string payload)
+        {
+            if (!IsSpawned || !_objectToIndex.TryGetValue(obj, out int index)) return;
+            BroadcastObjectEventRpc(index, eventName, payload);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void SyncObjectStateRpc(int index, string key, string value)
+        {
+            if (index < 0 || index >= _sceneObjects.Count) return;
+            NetworkSyncedObject obj = _sceneObjects[index];
+            if (obj != null) obj.ApplySyncedState(key, value);
+        }
+
+        [Rpc(SendTo.SpecifiedInParams)]
+        private void SyncObjectStateToClientRpc(int index, string key, string value, RpcParams rpcParams = default)
+        {
+            if (index < 0 || index >= _sceneObjects.Count) return;
+            NetworkSyncedObject obj = _sceneObjects[index];
+            if (obj != null) obj.ApplySyncedState(key, value);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void BroadcastObjectEventRpc(int index, string eventName, string payload)
+        {
+            if (index < 0 || index >= _sceneObjects.Count) return;
+            NetworkSyncedObject obj = _sceneObjects[index];
+            if (obj != null) obj.ApplyReceivedEvent(eventName, payload);
         }
 
         [Rpc(SendTo.Everyone)]
