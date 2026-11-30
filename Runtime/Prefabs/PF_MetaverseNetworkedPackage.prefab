@@ -2345,7 +2345,7 @@ MonoBehaviour:
   _joinButton: {fileID: 8323601843143002627}
   _lobbyPasswordPanel: {fileID: 2361683161025836147}
   _lobbyNameInput: {fileID: 2165713105514358537}
-  _lobbyPasswordInput: {fileID: 2165713105514358537}
+  _lobbyPasswordInput: {fileID: 5052471395716546049}
   _lobbyPasswordErrorText: {fileID: 3842446712696209931}
   _networkedPlayerPrefab: {fileID: -3250832497951320783, guid: c335beefa13e9dd42867985cd0bbfc89, type: 3}
   _sceneSyncManagerPrefab: {fileID: 1957154461362358291, guid: 26895b93dc985bd4bace03a89e7ed434, type: 3}
