@@ -21,6 +21,9 @@ namespace VastMetaverseNetworking
         private static extern void RequestMicrophone(string objName, string methodName);
 
         [DllImport("__Internal")]
+        private static extern void SetMicrophoneMuted(int muted);
+
+        [DllImport("__Internal")]
         private static extern float GetMicrophoneLevel();
 
         [DllImport("__Internal")]
@@ -47,11 +50,54 @@ namespace VastMetaverseNetworking
         private bool _participantEventsSubscribed;
 #endif
 
+        protected override void Awake()
+        {
+            base.Awake();
+        }
+
         protected override void ApplyMute()
         {
             if (!_isVivoxInitialized || VivoxService.Instance == null) return;
-            if (IsMuted) VivoxService.Instance.MuteInputDevice();
-            else VivoxService.Instance.UnmuteInputDevice();
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+            SetMicrophoneMuted(IsMuted ? 1 : 0);
+#endif
+
+            _ = ApplyMuteAsync(IsMuted);
+        }
+
+        private async Task ApplyMuteAsync(bool muted)
+        {
+            try
+            {
+                if (muted)
+                {
+                    VivoxService.Instance.MuteInputDevice();
+
+                    if (!VivoxService.Instance.IsInputDeviceMuted)
+                    {
+                        VivoxService.Instance.MuteInputDevice();
+                    }
+
+                    if (_isChannelJoined)
+                    {
+                        await VivoxService.Instance.SetChannelTransmissionModeAsync(TransmissionMode.None);
+                    }
+                }
+                else
+                {
+                    VivoxService.Instance.UnmuteInputDevice();
+
+                    if (_isChannelJoined)
+                    {
+                        await VivoxService.Instance.SetChannelTransmissionModeAsync(TransmissionMode.All);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[VivoxVoiceManager] ApplyMute failed: {e.Message}");
+            }
         }
 
         public override async Task InitializeAndJoinVoiceAsync(string channelName)
